@@ -823,14 +823,24 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
   void endDeletion(String sessionId) => _deleting.remove(sessionId);
 
   /// Called only for a matching successful Host response, never optimistically.
-  void confirmDeleted(String sessionId) {
-    _deleted.add(sessionId);
-    _deleting.remove(sessionId);
-    _all = _all.where((s) => s.sessionId != sessionId).toList();
-    _archived = {..._archived}..remove(sessionId);
-    _titles.remove(sessionId);
-    _titleFailures.remove(sessionId);
-    _titleReads?.queue.removeWhere((s) => s.sessionId == sessionId);
+  void confirmDeleted(String sessionId) => confirmDeletedAll([sessionId]);
+
+  /// [confirmDeleted] for a whole batch: one list emission (and so one drawer
+  /// rebuild) however many conversations went, instead of one per row.
+  void confirmDeletedAll(Iterable<String> sessionIds) {
+    final gone = sessionIds.toSet();
+    if (gone.isEmpty) return;
+    var changed = false;
+    for (final id in gone) {
+      _deleting.remove(id);
+      _titles.remove(id);
+      _titleFailures.remove(id);
+      _titleReads?.queue.removeWhere((s) => s.sessionId == id);
+      if (_deleted.add(id)) changed = true;
+    }
+    if (!changed) return;
+    _all = _all.where((s) => !gone.contains(s.sessionId)).toList();
+    _archived = {..._archived}..removeAll(gone);
     if (state.hasValue && !state.isLoading) state = AsyncData(_visible());
   }
 

@@ -131,6 +131,10 @@ class SessionsDrawer extends ConsumerWidget {
     // The drawer stays mounted with the shell: it keeps the unread record
     // following what the person opens and leaves.
     ref.listen(drawerSeenProvider, (_, _) {});
+    // Asks the Host about permanent deletion once, while nothing is on screen
+    // yet: the action sheet and the confirmation then open with an answer
+    // already in hand instead of starting a probe per opening.
+    ref.listen(sessionDeletionAvailableProvider, (_, _) {});
     // Folders forget conversations the host no longer has.
     ref.listen(sessionsProvider, (_, next) {
       if (!next.hasValue || next.isLoading) return;

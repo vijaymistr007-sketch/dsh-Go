@@ -42,9 +42,19 @@ String? sessionDeletionDisabledReason(
     SessionDeletionSupport.unsupported => l10n.shellDeleteUnsupported,
   };
   if (capability != null) return capability;
-  final rows = {for (final row in sessions) row.sessionId: row};
-  if (ids.any((id) => rows[id] == null)) return l10n.shellDeleteInventoryChanged;
-  if (ids.any((id) => rows[id]!.running)) return l10n.shellDeleteRunning;
+  // Only the rows asked about, not a map of the whole history: this runs on
+  // every rebuild of the sheet/dialog, and a 1000-chat map per frame is real
+  // work on a mid-range phone.
+  final wanted = ids.toSet();
+  final found = <String, SessionSummary>{};
+  for (final row in sessions) {
+    if (wanted.contains(row.sessionId)) {
+      found[row.sessionId] = row;
+      if (found.length == wanted.length) break;
+    }
+  }
+  if (found.length != wanted.length) return l10n.shellDeleteInventoryChanged;
+  if (found.values.any((row) => row.running)) return l10n.shellDeleteRunning;
   return null;
 }
 
@@ -102,6 +112,16 @@ Future<void> deleteSelectionFlow(BuildContext context, WidgetRef ref) async {
   }
 }
 
+Future<AsyncValue<SessionDeletionSupport>> _settledAvailability(WidgetRef ref) async {
+  final current = ref.read(sessionDeletionAvailableProvider);
+  if (!current.isLoading || current.hasValue) return current;
+  try {
+    return AsyncData(await ref.read(sessionDeletionAvailableProvider.future));
+  } catch (error, stack) {
+    return AsyncError(error, stack);
+  }
+}
+
 /// [owner] must predate every sheet in the intent (including a row's action
 /// sheet). Its irrevocable lease prevents A -> B -> A from reviving consent.
 Future<void> deleteSessionsFlow(
@@ -116,9 +136,15 @@ Future<void> deleteSessionsFlow(
   final scope = ref.read(drawerScopeProvider);
   if (scope == null || scope.readOnly) return;
   final rows = archived ? ref.read(sessionsProvider.notifier).archivedSessions : scope.sessions;
+  // The probe is one HTTP call and it is normally already settled (the drawer
+  // subscribes at build). Waiting here instead of reading a still-loading
+  // AsyncValue means the confirmation opens straight away rather than doing
+  // nothing because "still checking" was treated as a refusal.
+  final available = await _settledAvailability(ref);
+  if (!context.mounted || !owner.isCurrent(ref)) return;
   final reason = sessionDeletionDisabledReason(
     context,
-    available: ref.read(sessionDeletionAvailableProvider),
+    available: available,
     busy: ref.read(sessionDeletionBusyProvider),
     sessions: rows,
     ids: ids,

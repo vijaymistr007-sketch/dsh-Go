@@ -41,7 +41,11 @@ final sessionDeletionBackendProvider = Provider<SessionDeletionBackend>((ref) =>
 /// "not asked yet" into "this host does not support it".
 enum SessionDeletionSupport { unknown, supported, unsupported }
 
-final sessionDeletionAvailableProvider = FutureProvider.autoDispose<SessionDeletionSupport>((ref) async {
+/// Kept alive on purpose: the probe is one HTTP round trip and the delete
+/// sheet + confirmation read it synchronously. autoDispose made every opening
+/// of the sheet start a fresh probe, so 删除 sat disabled on 「正在检查」 for a
+/// round trip and the list rebuilt when the answer landed.
+final sessionDeletionAvailableProvider = FutureProvider<SessionDeletionSupport>((ref) async {
   final connection = ref.watch(readListLiveConnectionProvider);
   if (connection == null) return SessionDeletionSupport.unknown;
   // A new ready generation may answer differently (reconnect, Host restart).
@@ -136,6 +140,9 @@ class SessionDeletionController extends Notifier<bool> {
     if (state) return SessionDeletionResult(failures: {for (final id in ids) id: 'busy'});
     if (ids.isEmpty) return const SessionDeletionResult();
     final deleted = <String>[];
+    // Every acknowledged deletion (owned or not): disk cleanup belongs to the
+    // host it happened on and is done once for the whole batch.
+    final acknowledged = <String>[];
     final failures = <String, String>{};
     final backend = ref.read(sessionDeletionBackendProvider);
     final client = owner.connection.client;
@@ -159,29 +166,20 @@ class SessionDeletionController extends Notifier<bool> {
         try {
           if (!owned()) break;
           await backend.delete(client, id);
-          // Disk cleanup must not delay an acknowledged deletion or the next
-          // item in the batch. It belongs to the captured Host, even if retired.
-          unawaited(
-            snapshots.removeSession(snapshotHost, id).catchError((Object error) {
-              debugPrint('Image snapshot cleanup failed: ${error.runtimeType}');
-            }),
-          );
+          acknowledged.add(id);
           // A late response belongs to its old Host, never to a new screen.
           if (!owned()) break;
           deleted.add(id);
-          ref.read(readListCacheProvider).invalidateKind(ReadListKind.sessions, identity);
+          // Cheap per-row bookkeeping only. The list rebuild, the cache
+          // invalidation and the persisted folder view are done once after the
+          // batch: a rebuild per row made a 20-chat delete stutter 20 times.
           ref.read(draftStoreProvider.notifier).forget(id);
-          if (!owned()) break;
           ref.read(composerQuoteProvider.notifier).clear(id);
-          if (!owned()) break;
-          sessions.confirmDeleted(id);
           // "本对话都允许" keeps its controller (and the whole transcript)
           // alive for good; a deleted session has nothing left to approve.
           if (ref.exists(chatProvider(id))) ref.read(chatProvider(id).notifier).setAutoApprove(false);
           if (!owned()) break;
           if (ref.read(currentSessionProvider) == id) ref.read(currentSessionProvider.notifier).select(null);
-          if (!owned()) break;
-          await ref.read(drawerViewProvider.notifier).forgetSessions({id}, isCurrent: owned);
         } catch (error) {
           if (!owned()) break;
           // A cleanup failure must not relabel an acknowledged deletion as a
@@ -201,6 +199,20 @@ class SessionDeletionController extends Notifier<bool> {
         } finally {
           if (owned()) sessions.endDeletion(id);
         }
+      }
+      // Disk cleanup must not delay the acknowledged deletions or the next
+      // batch. It belongs to the captured Host, even if retired.
+      if (acknowledged.isNotEmpty) {
+        unawaited(
+          snapshots.removeSessions(snapshotHost, acknowledged).catchError((Object error) {
+            debugPrint('Image snapshot cleanup failed: ${error.runtimeType}');
+          }),
+        );
+      }
+      if (deleted.isNotEmpty && owned()) {
+        ref.read(readListCacheProvider).invalidateKind(ReadListKind.sessions, identity);
+        ref.read(sessionsProvider.notifier).confirmDeletedAll(deleted);
+        await ref.read(drawerViewProvider.notifier).forgetSessions(deleted.toSet(), isCurrent: owned);
       }
       return SessionDeletionResult(
         deleted: List.unmodifiable(deleted),

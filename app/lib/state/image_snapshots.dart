@@ -236,16 +236,25 @@ class ImageSnapshots {
     index.accessed[content] = clock + 1;
   }
 
-  Future<void> removeSession(String host, String sessionId) async {
+  Future<void> removeSession(String host, String sessionId) => removeSessions(host, [sessionId]);
+
+  /// [removeSession] for a whole batch: one index write and one scan of the
+  /// content directory however many conversations went. A batch of 20 chats
+  /// used to scan and rewrite the index 20 times on the UI isolate, right when
+  /// the drawer rebuilt — the stutter after a multi-delete.
+  Future<void> removeSessions(String host, Iterable<String> sessionIds) async {
+    final ids = sessionIds.toList();
+    if (ids.isEmpty) return;
     final directory = await _directory();
-    final scope = _identity([host, sessionId]);
-    final scopeKey = (await directory.resolveSymbolicLinks(), scope);
-    final held = scopeKey.$1;
+    final scopes = {for (final id in ids) _identity([host, id])};
+    final held = await directory.resolveSymbolicLinks();
     await _exclusive(held, () async {
       final index = await _indexOf(held);
       final discarded = <File>[];
       try {
-        index.references.remove(scope);
+        for (final scope in scopes) {
+          index.references.remove(scope);
+        }
         final retained = <String>{
           for (final references in index.references.values)
             for (final digest in references.values) ?digest,
@@ -259,8 +268,9 @@ class ImageSnapshots {
         _forget(held);
         rethrow;
       }
-      final loading = _loading.remove(scopeKey);
-      if (loading != null) {
+      for (final scope in scopes) {
+        final loading = _loading.remove((held, scope));
+        if (loading == null) continue;
         for (final token in loading) {
           token.valid = false;
           token.cancelPending();
