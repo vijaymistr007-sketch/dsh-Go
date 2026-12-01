@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -737,6 +738,18 @@ List<String> drawerSelectableIds(List<DrawerBlock> blocks) => [
 
 /// Clock for day grouping (tests override it).
 final drawerClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
+/// True while the drawer's list is being scrolled (and for a moment after).
+///
+/// The drawer's glass sits behind the whole list, so a scrolling list makes the
+/// full-screen backdrop filter re-sample every frame: at 120/165 Hz that is the
+/// one thing here that cannot keep up. During the gesture the glass drops its
+/// blur (and its opaque fill shows instead), then returns as it settles.
+final drawerScrollCalmProvider = Provider<ValueNotifier<bool>>((ref) {
+  final calm = ValueNotifier<bool>(true);
+  ref.onDispose(calm.dispose);
+  return calm;
+});
 
 /// [drawerBlocks] over the live providers; null while the list loads.
 List<DrawerBlock>? watchDrawerBlocks(WidgetRef ref, {DateTime? now}) {

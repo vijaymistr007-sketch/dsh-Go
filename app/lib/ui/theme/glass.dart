@@ -301,12 +301,25 @@ class _GlassShadowPainter extends CustomPainter {
 /// the opaque fill immediately so disabling the blur cannot expose sharp background text.
 /// The blur stays in the tree throughout, so the panel's content is not rebuilt either.
 class SlidingGlass extends StatefulWidget {
-  const SlidingGlass({super.key, required this.motion, required this.tier, required this.borderRadius, this.child});
+  const SlidingGlass({
+    super.key,
+    required this.motion,
+    required this.tier,
+    required this.borderRadius,
+    this.child,
+    this.calm,
+  });
 
   final Animation<double> motion;
   final GlassTier tier;
   final BorderRadiusGeometry borderRadius;
   final Widget? child;
+
+  /// False while the panel's own content is being scrolled: the blur is dropped
+  /// for the gesture and comes back when it settles. A backdrop filter over a
+  /// scrolling list re-samples the whole screen every frame, which a 120/165 Hz
+  /// panel cannot afford (see [GlassSurface.settled]).
+  final ValueListenable<bool>? calm;
 
   @override
   State<SlidingGlass> createState() => _SlidingGlassState();
@@ -323,26 +336,34 @@ class _SlidingGlassState extends State<SlidingGlass> with SingleTickerProviderSt
   void initState() {
     super.initState();
     widget.motion.addListener(_sync);
+    widget.calm?.addListener(_sync);
   }
 
   @override
   void didUpdateWidget(SlidingGlass old) {
     super.didUpdateWidget(old);
-    if (identical(old.motion, widget.motion)) return;
-    old.motion.removeListener(_sync);
-    widget.motion.addListener(_sync);
+    if (!identical(old.motion, widget.motion)) {
+      old.motion.removeListener(_sync);
+      widget.motion.addListener(_sync);
+    }
+    if (!identical(old.calm, widget.calm)) {
+      old.calm?.removeListener(_sync);
+      widget.calm?.addListener(_sync);
+    }
     _sync();
   }
 
   @override
   void dispose() {
     widget.motion.removeListener(_sync);
+    widget.calm?.removeListener(_sync);
     _settled.dispose();
     super.dispose();
   }
 
   void _sync() {
-    final value = widget.motion.value;
+    // Scrolling: no backdrop sampling at all, the opaque fill covers it.
+    final value = widget.calm?.value == false ? 0.0 : widget.motion.value;
     if (value == 0) {
       // Out of sight: nothing to fade, and no reason to keep sampling.
       if (_settled.value != 0) _settled.value = 0;

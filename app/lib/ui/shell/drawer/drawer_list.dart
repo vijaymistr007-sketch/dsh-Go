@@ -163,13 +163,26 @@ class DrawerConversationList extends ConsumerWidget {
     // Preserve keyed row/folder state when pinning, sorting or hiding the
     // leading row changes indices. A new filter still starts at the top.
     final indices = {for (var i = 0; i < rows.length; i++) rows[i].key: i};
-    return ListView.builder(
-      key: ValueKey(filter),
-      physics: AppMotion.scrollPhysics(context),
-      padding: padding,
-      itemCount: rows.length,
-      itemBuilder: (context, index) => rows[index].builder(context),
-      findChildIndexCallback: (key) => indices[key],
+    final calm = ref.watch(drawerScrollCalmProvider);
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        // While the list moves, the drawer's backdrop filter would re-sample a
+        // whole screen per frame. Off for the gesture, back once it settles.
+        if (notification is ScrollStartNotification) {
+          calm.value = false;
+        } else if (notification is ScrollEndNotification) {
+          calm.value = true;
+        }
+        return false;
+      },
+      child: ListView.builder(
+        key: ValueKey(filter),
+        physics: AppMotion.scrollPhysics(context),
+        padding: padding,
+        itemCount: rows.length,
+        itemBuilder: (context, index) => rows[index].builder(context),
+        findChildIndexCallback: (key) => indices[key],
+      ),
     );
   }
 }

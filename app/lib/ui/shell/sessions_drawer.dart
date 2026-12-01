@@ -322,11 +322,28 @@ class SessionsDrawer extends ConsumerWidget {
       ),
     );
 
+    final calm = ref.watch(drawerScrollCalmProvider);
     final motion = drawerMotion;
     if (motion == null) {
-      return GlassSurface(tier: GlassTier.sheet, borderRadius: radius, child: content);
+      // The persistent sidebar: same rule, blur a scrolling list cannot afford.
+      return ValueListenableBuilder<bool>(
+        valueListenable: calm,
+        child: content,
+        builder: (context, calmNow, child) => GlassSurface(
+          tier: GlassTier.sheet,
+          borderRadius: radius,
+          settled: calmNow ? 1 : 0,
+          child: child,
+        ),
+      );
     }
-    return SlidingGlass(motion: motion, tier: GlassTier.sheet, borderRadius: radius, child: content);
+    return SlidingGlass(
+      motion: motion,
+      tier: GlassTier.sheet,
+      borderRadius: radius,
+      calm: calm,
+      child: content,
+    );
   }
 }
 
