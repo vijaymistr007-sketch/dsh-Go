@@ -476,7 +476,12 @@ class _ViewOptionsKey extends ConsumerWidget {
 /// Soft top and bottom edges on the list, so rows fade into the header and
 /// the identity bar instead of being cut. At rest nothing is under either fade
 /// (the list's own padding is deeper).
-class _EdgeFade extends StatelessWidget {
+///
+/// Two gradient strips over the list, not a [ShaderMask]: masking a scrolling
+/// list saves a full-list layer on every frame, and the strips take exactly the
+/// fill the glass itself is showing (opaque while a scroll has its blur off,
+/// the glass tint once it is back), so the edge looks the same either way.
+class _EdgeFade extends ConsumerWidget {
   const _EdgeFade({required this.child});
 
   final Widget child;
@@ -485,21 +490,47 @@ class _EdgeFade extends StatelessWidget {
   static const _bottom = 16.0;
 
   @override
-  Widget build(BuildContext context) {
-    return ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (rect) {
-        final h = rect.height <= 0 ? 1.0 : rect.height;
-        return LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: const [Color(0x00000000), Color(0xFF000000), Color(0xFF000000), Color(0x00000000)],
-          stops: [0, (_top / h).clamp(0.0, 0.5), (1 - _bottom / h).clamp(0.5, 1.0), 1],
-        ).createShader(rect);
-      },
+  Widget build(BuildContext context, WidgetRef ref) {
+    final calm = ref.watch(drawerScrollCalmProvider);
+    final style = DshSurfaces.of(context).glass(GlassTier.sheet);
+    return ValueListenableBuilder<bool>(
+      valueListenable: calm,
       child: child,
+      builder: (context, calmNow, child) {
+        final fill = calmNow ? style.fill : style.fallbackFill;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            child!,
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: _top,
+              child: IgnorePointer(child: _fade(fill, fromTop: true)),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: _bottom,
+              child: IgnorePointer(child: _fade(fill, fromTop: false)),
+            ),
+          ],
+        );
+      },
     );
   }
+
+  Widget _fade(Color fill, {required bool fromTop}) => DecoratedBox(
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: fromTop ? Alignment.topCenter : Alignment.bottomCenter,
+        end: fromTop ? Alignment.bottomCenter : Alignment.topCenter,
+        colors: [fill, fill.withValues(alpha: 0)],
+      ),
+    ),
+  );
 }
 
 class _SessionList extends ConsumerWidget {
